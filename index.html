@@ -3973,12 +3973,11 @@ function updateSuggestions() {
     item.className = "suggestion " + (m.sex === "M" ? "boy" : "girl");
     item.innerHTML = "<span class='name'>" + m.name + "</span><span class='meta'>" +
                      (m.sex === "M" ? "Boy" : "Girl") + "</span>";
-    // Tapping/clicking a suggestion only FILLS the bar with the name so the player
-    // can review and deliberate, then press Guess — it no longer auto-submits.
-    // pointerdown (not mousedown) so touch taps register immediately, and
-    // preventDefault keeps the field focused (caret + keyboard stay).
-    item.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
+    // Tapping a suggestion FILLS the bar (doesn't submit) so the player can review,
+    // then press Guess. Use "click" (NOT pointerdown): pointerdown fires the instant a
+    // finger lands, so dragging to SCROLL the list selected a name and blocked the
+    // scroll. "click" only fires on a real tap — a drag scrolls the list instead.
+    item.addEventListener("click", () => {
       input.value = m.name;
       hideSug();
       input.focus();
