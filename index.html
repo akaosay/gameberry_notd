@@ -3607,6 +3607,20 @@ function saveStats() {
   try { localStorage.setItem(STATS_KEY, JSON.stringify(stats)); } catch (e) { /* quota/blocked — ignore */ }
 }
 
+// In-progress (and finished) guesses per puzzle, keyed by dateKey — today AND archive.
+// SEPARATE from stats on purpose: resuming your board is convenience, not a gated feature.
+const PROGRESS_KEY = "notd_progress_v1";
+let progress = {};
+function loadProgress() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PROGRESS_KEY));
+    if (saved && typeof saved === "object") progress = saved;
+  } catch (e) { /* blocked/corrupt — start empty */ }
+}
+function saveProgress() {
+  try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress)); } catch (e) { /* ignore */ }
+}
+
 function recordGameResult(won) {
   stats.played++;
   stats.totalGuesses += guesses.length;
@@ -3850,7 +3864,7 @@ function applyGuessToRow(allCells, gi, g, animate) {
   }
 }
 
-function renderGuesses() {
+function renderGuesses(instant) {
   const container = document.getElementById("guesses");
 
   // (Re)build scaffold on first call or whenever state has been reset
@@ -3858,10 +3872,11 @@ function renderGuesses() {
     buildEmptyGrid();
   }
 
-  // Paint any guesses that haven't been painted yet
+  // Paint any guesses that haven't been painted yet. `instant` (used when restoring
+  // saved progress) paints them all with no reveal animation.
   while (renderedCount < guesses.length) {
     const isLast = renderedCount === guesses.length - 1;
-    applyGuessToRow(container.children, renderedCount, guesses[renderedCount], isLast);
+    applyGuessToRow(container.children, renderedCount, guesses[renderedCount], isLast && !instant);
     renderedCount++;
   }
 
@@ -3875,7 +3890,7 @@ function renderGuesses() {
     if (i < guesses.length) {
       const cls = answer.sex === "M" ? "boy" : "girl";
       const isLatestDot = i === guesses.length - 1;
-      if (isLatestDot) {
+      if (isLatestDot && !instant) {
         // Sync the new dot with the gender cell's bg colour appearing
         setTimeout(() => dot.classList.add(cls), 900);
       } else {
@@ -3973,14 +3988,13 @@ function updateSuggestions() {
     item.className = "suggestion " + (m.sex === "M" ? "boy" : "girl");
     item.innerHTML = "<span class='name'>" + m.name + "</span><span class='meta'>" +
                      (m.sex === "M" ? "Boy" : "Girl") + "</span>";
-    // Tapping a suggestion FILLS the bar (doesn't submit) so the player can review,
-    // then press Guess. Use "click" (NOT pointerdown): pointerdown fires the instant a
-    // finger lands, so dragging to SCROLL the list selected a name and blocked the
-    // scroll. "click" only fires on a real tap — a drag scrolls the list instead.
+    // Tapping a suggestion submits it as the guess. Uses "click" (NOT pointerdown):
+    // pointerdown fired on touch-start, so dragging to scroll the list selected a name
+    // and blocked the scroll. "click" only fires on a real tap — a drag scrolls instead.
     item.addEventListener("click", () => {
       input.value = m.name;
       hideSug();
-      input.focus();
+      submitGuess(m);
     });
     box.appendChild(item);
   });
@@ -4036,6 +4050,7 @@ function submitGuess(explicit) {
 
   feedback.textContent = "";
   guesses.push(compareGuess(match));
+  if (currentDateKey) { progress[currentDateKey] = guesses; saveProgress(); }
   input.value = "";
   hideSug();
   renderGuesses();
@@ -4056,18 +4071,28 @@ function submitGuess(explicit) {
 // Reset the board to a given answer (a NAMES entry).
 function loadPuzzle(name) {
   answer = name;
-  guesses = [];
+  // Restore any saved in-progress (or finished) guesses for this date.
+  guesses = (currentDateKey && progress[currentDateKey]) ? progress[currentDateKey] : [];
   hideReveal();
   document.getElementById("feedback").textContent = "";
+  const over = isGameOver();
   const input = document.getElementById("guess-input");
-  input.disabled = false;
+  input.disabled = over;
   input.value = "";
-  document.getElementById("submit-btn").disabled = false;
+  document.getElementById("submit-btn").disabled = over;
   hideSug();
-  renderGuesses();
-  input.focus();
+  buildEmptyGrid();      // clear any previous board first
+  renderGuesses(true);   // repaint restored guesses instantly (no reveal animation)
+  if (!over) input.focus();
   // Uncomment to debug:
   // console.log("Answer:", answer);
+}
+
+// Won, or out of guesses — used to lock the board when a restored puzzle is finished.
+function isGameOver() {
+  if (guesses.length >= MAX_GUESSES) return true;
+  return guesses.some(g =>
+    g.name.toLowerCase() === answer.name.toLowerCase() && g.sex === answer.sex);
 }
 
 // Load the real "name of the day" for `date` (defaults to today). Used on page load
@@ -4257,8 +4282,9 @@ document.querySelectorAll(".dt-scheme").forEach(el =>
 document.addEventListener("click", (e) => { if (!devtools.contains(e.target)) closeDevtools(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDevtools(); });
 
-// Restore saved stats (this device) before play.
+// Restore saved stats + in-progress puzzles (this device) before play.
 loadStats();
+loadProgress();
 
 // Default the board to the Pastel scheme (shown as "Standard (Pastel)" in the menu).
 applyScheme("pastel");
